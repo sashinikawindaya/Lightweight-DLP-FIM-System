@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}{% if client %}Policy — {{ client.hostname }}{% else %}Global Policy{% endif %}{% endblock %}
+{% block page_header %}
+  <i class="fas fa-file-alt mr-2"></i>
+  {% if client %}Per-agent policy: {{ client.hostname }}{% else %}Global policy (all agents){% endif %}
+{% endblock %}
+{% block content %}
+{% if client %}
+<div class="alert alert-info">
+  These settings <b>override</b> global policy for <b>{{ client.hostname }}</b> only.
+  Leave empty to inherit global defaults.
+</div>
+{% else %}
+<div class="alert alert-warning">
+  This policy applies to <b>all agents</b>. Per-agent overrides are merged on top of these settings.
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">Policy JSON editor</h3>
+    <div class="card-tools">
+      <button type="button" class="btn btn-sm btn-outline-secondary" onclick="formatJson()">
+        <i class="fas fa-indent"></i> Format
+      </button>
+    </div>
+  </div>
+  <div class="card-body p-0">
+    <form method="post">
+      <textarea name="policy_json" id="policy_json" class="form-control policy-editor font-monospace"
+                style="min-height:480px; border-radius:0; font-size:13px"
+                spellcheck="false">{{ policy_json }}</textarea>
+      <div class="card-footer">
+        <button type="submit" class="btn btn-primary">
+          <i class="fas fa-save mr-1"></i>Save policy
+        </button>
+        <a href="{{ url_for('dashboard.clients') }}" class="btn btn-secondary ml-2">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function formatJson() {
+  var ta = document.getElementById('policy_json');
+  try {
+    ta.value = JSON.stringify(JSON.parse(ta.value), null, 2);
+  } catch(e) {
+    alert('Invalid JSON: ' + e.message);
+  }
+}
+</script>
+{% endblock %}

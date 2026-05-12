@@ -1,0 +1,92 @@
+{
+  "client_id": "645e12a7-5e51-49da-b36d-446953e9e6fc",
+  "fim_global_paths": [
+    "C:\\Windows\\System32\\drivers\\etc\\hosts",
+    "C:\\Windows\\System32\\config\\SAM",
+    "/etc/passwd",
+    "/etc/shadow",
+    "/etc/sudoers"
+  ],
+  "fim_interval_seconds": 300,
+  "scan_interval_seconds": 3600,
+  "scan_paths": [],
+  "scan_rules": [
+    {
+      "category": "PII",
+      "flags": "i",
+      "name": "Email address",
+      "pattern": "\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b",
+      "severity": "medium"
+    },
+    {
+      "category": "PII",
+      "flags": "",
+      "name": "Sri Lanka NIC",
+      "pattern": "\\b(?:\\d{9}[VXvx]|\\d{12})\\b",
+      "severity": "high"
+    },
+    {
+      "category": "PII",
+      "flags": "",
+      "name": "Sri Lanka phone",
+      "pattern": "\\b(?:\\+?94[-\\s]?\\d{2}[-\\s]?\\d{7}|0\\d{2}[-\\s]?\\d{7})\\b",
+      "severity": "medium"
+    },
+    {
+      "category": "Financial",
+      "flags": "",
+      "name": "Credit card number",
+      "pattern": "(?<!\\d)(?:\\d[ -]*?){13,19}(?!\\d)",
+      "post_validate": "luhn",
+      "severity": "critical"
+    },
+    {
+      "category": "Financial",
+      "flags": "i",
+      "name": "IBAN",
+      "pattern": "\\b[A-Z]{2}\\d{2}(?:[ ]?[A-Z0-9]){10,30}\\b",
+      "post_validate": "iban",
+      "severity": "high"
+    },
+    {
+      "category": "Secrets",
+      "flags": "",
+      "name": "AWS Access Key",
+      "pattern": "\\bAKIA[0-9A-Z]{16}\\b",
+      "severity": "critical"
+    },
+    {
+      "category": "Secrets",
+      "flags": "",
+      "name": "Private key header",
+      "pattern": "-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----",
+      "severity": "critical"
+    },
+    {
+      "category": "Secrets",
+      "flags": "",
+      "name": "GitHub PAT",
+      "pattern": "\\bghp_[0-9A-Za-z]{36}\\b",
+      "severity": "critical"
+    },
+    {
+      "category": "PII",
+      "flags": "i",
+      "name": "Passport number",
+      "pattern": "\\b[A-Z]{2,3}\\d{6,9}\\b",
+      "severity": "high"
+    },
+    {
+      "category": "PII",
+      "flags": "",
+      "name": "US Social Security Number",
+      "pattern": "\\b(?!000|666|9)\\d{3}[- ]?(?!00)\\d{2}[- ]?(?!0000)\\d{4}\\b",
+      "severity": "critical"
+    }
+  ],
+  "sync_interval_seconds": 120,
+  "usb": {
+    "allowed_serials": [],
+    "block_unauthorized": true
+  }
+}

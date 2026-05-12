@@ -1,0 +1,10 @@
+{
+  "host": "0.0.0.0",
+  "port": 5000,
+  "debug": false,
+  "jwt_secret": "CHANGE_THIS_IN_PRODUCTION",
+  "jwt_expiry_hours": 8,
+  "agent_offline_threshold_seconds": 120,
+  "heartbeat_history_limit": 100,
+  "database_url": "sqlite:///dlp.db"
+}

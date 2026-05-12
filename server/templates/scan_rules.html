@@ -1,0 +1,238 @@
+{% extends "base.html" %}
+{% block title %}PII Scan Rules{% endblock %}
+{% block page_header %}<i class="fas fa-search mr-2"></i>PII Scan Rules{% endblock %}
+{% block content %}
+
+<div class="row mb-3">
+  <div class="col">
+    <form method="post" style="display:inline">
+      <input type="hidden" name="action" value="toggle_default">
+      <button class="btn btn-outline-secondary">
+        <i class="fas fa-download mr-1"></i>Load built-in default rules
+      </button>
+    </form>
+    <small class="text-muted ml-2">Adds common PII/secrets rules without overwriting existing ones.</small>
+  </div>
+</div>
+
+<!-- Add rule form -->
+<div class="card card-primary card-outline mb-4">
+  <div class="card-header"><h3 class="card-title">Add new rule</h3></div>
+  <div class="card-body">
+    <form method="post">
+      <input type="hidden" name="action" value="add">
+      <div class="row">
+        <div class="col-md-3">
+          <div class="form-group">
+            <label>Rule name <span class="text-danger">*</span></label>
+            <input name="name" type="text" class="form-control form-control-sm"
+                   placeholder="e.g. Credit card number" required>
+          </div>
+        </div>
+        <div class="col-md-2">
+          <div class="form-group">
+            <label>Category</label>
+            <select name="category" class="form-control form-control-sm">
+              <option>PII</option>
+              <option>Financial</option>
+              <option>Secrets</option>
+              <option>Network</option>
+              <option>Heuristics</option>
+            </select>
+          </div>
+        </div>
+        <div class="col-md-2">
+          <div class="form-group">
+            <label>Severity</label>
+            <select name="severity" class="form-control form-control-sm">
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium" selected>Medium</option>
+              <option value="low">Low</option>
+            </select>
+          </div>
+        </div>
+        <div class="col-md-1">
+          <div class="form-group">
+            <label>Flags</label>
+            <input name="flags" type="text" class="form-control form-control-sm"
+                   placeholder="i, m" maxlength="5">
+            <small class="text-muted">i=ignore case</small>
+          </div>
+        </div>
+        <div class="col-md-2">
+          <div class="form-group">
+            <label>Post-validate</label>
+            <select name="post_validate" class="form-control form-control-sm">
+              <option value="">None</option>
+              <option value="luhn">Luhn (credit cards)</option>
+              <option value="iban">IBAN (mod-97)</option>
+            </select>
+          </div>
+        </div>
+        <div class="col-md-2 d-flex align-items-end">
+          <div class="form-group w-100">
+            <button type="submit" class="btn btn-primary btn-sm btn-block">
+              <i class="fas fa-plus mr-1"></i>Add rule
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="form-group mb-0">
+        <label>Regex pattern <span class="text-danger">*</span></label>
+        <div class="input-group">
+          <div class="input-group-prepend">
+            <span class="input-group-text font-monospace text-muted">/</span>
+          </div>
+          <input name="pattern" type="text" class="form-control font-monospace"
+                 placeholder="\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"
+                 required id="pattern-input">
+          <div class="input-group-append">
+            <span class="input-group-text font-monospace text-muted">/</span>
+            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="testPattern()">
+              Test
+            </button>
+          </div>
+        </div>
+        <small class="text-muted">Python regex syntax. Use <code>\\b</code> for word boundaries, <code>\\d</code> for digits.</small>
+      </div>
+      <!-- Pattern test area -->
+      <div class="mt-2" id="test-area" style="display:none">
+        <textarea id="test-text" class="form-control form-control-sm font-monospace"
+                  rows="2" placeholder="Paste sample text here to test the pattern..."></textarea>
+        <div id="test-result" class="mt-1 small"></div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Rules table -->
+<div class="card">
+  <div class="card-header border-0">
+    <h3 class="card-title">
+      Active scan rules <span class="badge badge-secondary ml-1">{{ rules | length }}</span>
+    </h3>
+    <div class="card-tools">
+      <small class="text-muted">
+        These rules apply to all agents via the global policy.
+        Per-agent overrides can add extra rules on top.
+      </small>
+    </div>
+  </div>
+  <div class="card-body p-0 table-responsive">
+    <table class="table table-hover table-sm mb-0">
+      <thead class="thead-light">
+        <tr>
+          <th>Name</th>
+          <th>Pattern</th>
+          <th>Category</th>
+          <th>Severity</th>
+          <th>Flags</th>
+          <th>Validator</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for rule in rules %}
+      {% set sev = rule.get('severity','medium') %}
+      <tr>
+        <td><b>{{ rule.get('name') }}</b></td>
+        <td>
+          <code class="small text-truncate d-inline-block" style="max-width:280px"
+                title="{{ rule.get('pattern','') }}">
+            {{ rule.get('pattern','') }}
+          </code>
+        </td>
+        <td><span class="badge badge-light border">{{ rule.get('category','') }}</span></td>
+        <td>
+          <span class="badge badge-{{ sev }}">{{ sev | capitalize }}</span>
+        </td>
+        <td class="text-monospace small">{{ rule.get('flags','') or '—' }}</td>
+        <td class="small">{{ rule.get('post_validate','') or '—' }}</td>
+        <td>
+          {% set rule_name = rule.get('name') %}
+          <form method="post" style="display:inline"
+                onsubmit="return confirm('Delete rule {{ rule_name }}?')">
+            <input type="hidden" name="action" value="delete">
+            <input type="hidden" name="rule_name" value="{{ rule_name }}">
+            <button class="btn btn-xs btn-outline-danger">
+              <i class="fas fa-trash"></i>
+            </button>
+          </form>
+        </td>
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="7" class="text-center text-muted p-4">
+          No scan rules defined. Add rules above or click "Load built-in default rules".
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card mt-3">
+  <div class="card-header border-0">
+    <h3 class="card-title"><i class="fas fa-info-circle mr-2"></i>How scan rules work</h3>
+  </div>
+  <div class="card-body">
+    <div class="row">
+      <div class="col-md-6">
+        <p class="text-muted small mb-1">These rules are delivered to agents via the global policy on every sync.
+        The scanner runs every hour (or on demand) and applies all active rules to files in the configured scan paths.</p>
+        <p class="text-muted small mb-0">
+          <b>Post-validators:</b> Luhn checks credit card number validity (eliminates false positives).
+          IBAN applies mod-97 checksum validation.
+        </p>
+      </div>
+      <div class="col-md-6">
+        <table class="table table-sm table-borderless mb-0">
+          <tr><th class="small">Category</th><th class="small">Examples</th></tr>
+          <tr><td><span class="badge badge-light border">PII</span></td><td class="small text-muted">Email, NIC, passport, phone, SSN</td></tr>
+          <tr><td><span class="badge badge-light border">Financial</span></td><td class="small text-muted">Credit cards, IBAN, bank accounts</td></tr>
+          <tr><td><span class="badge badge-light border">Secrets</span></td><td class="small text-muted">API keys, private keys, tokens</td></tr>
+          <tr><td><span class="badge badge-light border">Network</span></td><td class="small text-muted">IP addresses, URLs</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function testPattern() {
+  var area = document.getElementById('test-area');
+  area.style.display = 'block';
+  document.getElementById('test-text').focus();
+}
+
+document.addEventListener('input', function(e) {
+  if (e.target.id === 'test-text' || e.target.id === 'pattern-input') {
+    runTest();
+  }
+});
+
+function runTest() {
+  var pattern = document.getElementById('pattern-input').value;
+  var text    = document.getElementById('test-text').value;
+  var result  = document.getElementById('test-result');
+  if (!pattern || !text) { result.innerHTML = ''; return; }
+  try {
+    var flags = document.querySelector('[name=flags]').value || '';
+    var jsFlags = flags.includes('i') ? 'gi' : 'g';
+    var regex = new RegExp(pattern, jsFlags);
+    var matches = text.match(regex);
+    if (matches && matches.length > 0) {
+      result.innerHTML = '<span class="text-success"><i class="fas fa-check-circle mr-1"></i>' +
+        matches.length + ' match(es): <code>' + matches.slice(0,5).join(', ') + '</code></span>';
+    } else {
+      result.innerHTML = '<span class="text-warning"><i class="fas fa-times-circle mr-1"></i>No matches found.</span>';
+    }
+  } catch(e) {
+    result.innerHTML = '<span class="text-danger"><i class="fas fa-exclamation-circle mr-1"></i>Invalid pattern: ' + e.message + '</span>';
+  }
+}
+</script>
+{% endblock %}

@@ -1,0 +1,36 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# SMB DLP Server — Python dependencies
+# Install: pip install -r requirements_server.txt
+#
+# Tested on Python 3.11+ (Linux / Windows)
+# For production, replace SQLite with PostgreSQL:
+#   pip install psycopg2-binary
+#   Set DATABASE_URL=postgresql://user:pass@host/dlp in environment
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── Web framework ─────────────────────────────────────────────────────────────
+
+# Core Flask web framework — run.py, dashboard.py
+flask>=3.0.0
+
+# Flask-RESTful for cleaner API resource handling (used in api.py)
+flask-restful>=0.3.10
+
+# ── Database ──────────────────────────────────────────────────────────────────
+
+# ORM — db.py (SQLite dev / PostgreSQL prod)
+sqlalchemy>=2.0.0
+
+# PostgreSQL driver — uncomment when switching to PostgreSQL
+# psycopg2-binary>=2.9.0
+
+# ── Authentication ────────────────────────────────────────────────────────────
+
+# Password hashing — auth.py
+bcrypt>=4.0.0
+
+# JWT token issue and verify — auth.py
+PyJWT>=2.8.0
+
+# TOTP / MFA (Google Authenticator compatible) — auth.py
+pyotp>=2.9.0

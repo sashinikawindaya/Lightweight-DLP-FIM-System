@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}USB Allowlist{% endblock %}
+{% block page_header %}<i class="fas fa-usb mr-2"></i>USB Device Allowlist{% endblock %}
+{% block content %}
+<div class="row">
+  <div class="col-md-5">
+    <div class="card card-primary card-outline">
+      <div class="card-header"><h3 class="card-title">Add device</h3></div>
+      <div class="card-body">
+        <form method="post">
+          <div class="form-group">
+            <label>Serial number <span class="text-danger">*</span></label>
+            <input name="serial" type="text" class="form-control" placeholder="e.g. SN-A1B2C3" required>
+          </div>
+          <div class="form-group">
+            <label>Label (optional)</label>
+            <input name="label" type="text" class="form-control" placeholder="e.g. John's work USB">
+          </div>
+          <div class="form-group">
+            <label>Scope</label>
+            <select name="scope" class="form-control" id="scope-select" onchange="toggleClient()">
+              <option value="global">Global (all agents)</option>
+              <option value="client">Specific agent only</option>
+            </select>
+          </div>
+          <div class="form-group" id="client-select-group" style="display:none">
+            <label>Agent</label>
+            <select name="client_id" class="form-control">
+              <option value="">— select agent —</option>
+              {% for c in clients %}
+              <option value="{{ c.id }}">{{ c.hostname }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary">
+            <i class="fas fa-plus mr-1"></i>Add to allowlist
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-7">
+    <div class="card">
+      <div class="card-header border-0">
+        <h3 class="card-title">Allowed devices ({{ devices | length }})</h3>
+      </div>
+      <div class="card-body p-0 table-responsive">
+        <table class="table table-sm table-hover mb-0">
+          <thead class="thead-light">
+            <tr><th>Serial</th><th>Label</th><th>Scope</th><th>Added</th><th></th></tr>
+          </thead>
+          <tbody>
+          {% for d in devices %}
+          <tr>
+            <td class="text-monospace">{{ d.serial }}</td>
+            <td>{{ d.label or '—' }}</td>
+            <td>
+              {% if d.is_global %}<span class="badge badge-primary">Global</span>
+              {% else %}<span class="badge badge-secondary">Agent: {{ d.client_id[:8] if d.client_id else '?' }}…</span>{% endif %}
+            </td>
+            <td class="small text-muted">{{ d.added_at[:10] if d.added_at else '—' }}</td>
+            <td>
+              <form method="post" action="{{ url_for('dashboard.usb_remove', device_id=d.id) }}"
+                    onsubmit="return confirm('Remove {{ d.serial }} from allowlist?')">
+                <button class="btn btn-xs btn-outline-danger"><i class="fas fa-trash"></i></button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="5" class="text-center text-muted p-4">No devices in allowlist.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function toggleClient() {
+  var s = document.getElementById('scope-select').value;
+  document.getElementById('client-select-group').style.display = s === 'client' ? 'block' : 'none';
+}
+</script>
+{% endblock %}

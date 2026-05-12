@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+{% block page_header %}<i class="fas fa-download mr-2"></i>Reports & Exports{% endblock %}
+{% block content %}
+<div class="row">
+  <div class="col-md-4">
+    <div class="info-box"><span class="info-box-icon bg-danger"><i class="fas fa-exclamation-triangle"></i></span>
+      <div class="info-box-content"><span class="info-box-text">Critical alerts</span><span class="info-box-number">{{ critical_count }}</span></div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="info-box"><span class="info-box-icon bg-warning"><i class="fas fa-usb"></i></span>
+      <div class="info-box-content"><span class="info-box-text">USB events</span><span class="info-box-number">{{ usb_events }}</span></div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="info-box"><span class="info-box-icon bg-info"><i class="fas fa-fingerprint"></i></span>
+      <div class="info-box-content"><span class="info-box-text">FIM events</span><span class="info-box-number">{{ fim_events }}</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h3 class="card-title">Export alerts</h3></div>
+  <div class="card-body">
+    <p class="text-muted">Download all alert data as CSV or JSON for external analysis or compliance reports.</p>
+    <a href="/api/reports/alerts?format=csv" class="btn btn-outline-secondary mr-2">
+      <i class="fas fa-file-csv mr-1"></i>Download CSV
+    </a>
+    <a href="/api/reports/alerts?format=json" class="btn btn-outline-secondary">
+      <i class="fas fa-file-code mr-1"></i>Download JSON
+    </a>
+  </div>
+</div>
+{% endblock %}

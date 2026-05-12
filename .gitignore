@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+env/
+old_/
+# Database (runtime)
+#*.db
+#*.sqlite3
+
+# Machine-specific agent files
+#agent/config/fim_baseline.json
+#agent/config/client.json
+#agent/queue/unsent_alerts.json
+
+# Sensitive test data
+tests/sample_data/
+
+# Logs
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db

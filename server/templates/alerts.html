@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Alerts{% endblock %}
+{% block page_header %}<i class="fas fa-bell mr-2"></i>Alerts{% endblock %}
+{% block content %}
+
+<div class="card card-outline card-primary mb-3">
+  <div class="card-header"><h3 class="card-title">Filters</h3></div>
+  <div class="card-body">
+    <form method="get" class="form-inline flex-wrap" style="gap:8px">
+      <select name="client_id" class="form-control form-control-sm">
+        <option value="">All agents</option>
+        {% for c in clients %}
+        <option value="{{ c.id }}" {% if f_client == c.id %}selected{% endif %}>{{ c.hostname }}</option>
+        {% endfor %}
+      </select>
+      <select name="type" class="form-control form-control-sm">
+        <option value="">All types</option>
+        {% for t in ['USB','FIM','SCAN','SYSTEM'] %}
+        <option {% if f_type == t %}selected{% endif %}>{{ t }}</option>
+        {% endfor %}
+      </select>
+      <select name="severity" class="form-control form-control-sm">
+        <option value="">All severities</option>
+        {% for s in ['critical','high','medium','info'] %}
+        <option {% if f_severity == s %}selected{% endif %}>{{ s }}</option>
+        {% endfor %}
+      </select>
+      <select name="reviewed" class="form-control form-control-sm">
+        <option value="">All</option>
+        <option value="no"  {% if f_reviewed=='no'  %}selected{% endif %}>Unreviewed</option>
+        <option value="yes" {% if f_reviewed=='yes' %}selected{% endif %}>Reviewed</option>
+      </select>
+      <button class="btn btn-sm btn-primary">Filter</button>
+      <a href="{{ url_for('dashboard.alerts') }}" class="btn btn-sm btn-secondary">Clear</a>
+      <a href="/api/reports/alerts?format=csv{% if f_client %}&client_id={{ f_client }}{% endif %}{% if f_severity %}&severity={{ f_severity }}{% endif %}"
+         class="btn btn-sm btn-outline-secondary ml-auto">
+        <i class="fas fa-download mr-1"></i>Export CSV
+      </a>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header border-0">
+    <h3 class="card-title">{{ total }} alert{{ 's' if total != 1 }} found</h3>
+  </div>
+  <div class="card-body p-0 table-responsive">
+    <table class="table table-hover table-sm mb-0">
+      <thead class="thead-light">
+        <tr>
+          <th>Severity</th><th>Type</th><th>Agent</th>
+          <th>File / Detail</th><th>Time</th><th>Reviewed</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for a in alerts %}
+      {% set sev = a.severity | lower %}
+      <tr class="{% if sev == 'critical' %}table-danger{% elif sev == 'high' %}table-warning{% endif %}">
+        <td><span class="badge badge-{{ sev }}">{{ sev | capitalize }}</span></td>
+        <td><code>{{ a.type }}</code></td>
+        <td class="text-monospace small" title="{{ a.client_id }}">{{ a.client_id[:8] }}…</td>
+        <td class="small text-truncate" style="max-width:260px" title="{{ a.file_path or '' }}">
+          {% if a.file_path %}{{ a.file_path }}{% else %}
+            {% for k,v in a.details.items() %}<b>{{ k }}:</b> {{ v }} {% endfor %}
+          {% endif %}
+        </td>
+        <td class="small text-muted text-nowrap">{{ a.received_at[:16] if a.received_at else '—' }}</td>
+        <td>
+          {% if a.reviewed %}<i class="fas fa-check text-success"></i>
+          {% else %}<i class="fas fa-clock text-warning"></i>{% endif %}
+        </td>
+        <td>
+          {% if not a.reviewed %}
+          <form method="post" action="{{ url_for('dashboard.review_alert', alert_id=a.id) }}" style="display:inline">
+            <button class="btn btn-xs btn-outline-success">Review</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="text-center text-muted p-4">No alerts match the selected filters.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if pages > 1 %}
+  <div class="card-footer">
+    <nav><ul class="pagination pagination-sm mb-0">
+      {% for p in range(1, pages+1) %}
+      <li class="page-item {% if p == page %}active{% endif %}">
+        <a class="page-link" href="?page={{ p }}&client_id={{ f_client }}&type={{ f_type }}&severity={{ f_severity }}&reviewed={{ f_reviewed }}">{{ p }}</a>
+      </li>
+      {% endfor %}
+    </ul></nav>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

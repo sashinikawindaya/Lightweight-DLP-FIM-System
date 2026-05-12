@@ -1,0 +1,5 @@
+
+[10:01] Shehani: Hi, I need help resetting my email shehani.fernando@example.com
+[10:02] Support: Sure, please confirm your NIC.
+[10:03] Shehani: It’s 942345678V
+[10:04] Support: Thank you. Your request will be processed.

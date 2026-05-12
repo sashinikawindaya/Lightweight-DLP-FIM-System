@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block title %}Users{% endblock %}
+{% block page_header %}<i class="fas fa-users mr-2"></i>User Management{% endblock %}
+{% block content %}
+<div class="row mb-3">
+  <div class="col">
+    <a href="{{ url_for('dashboard.user_create') }}" class="btn btn-primary">
+      <i class="fas fa-user-plus mr-1"></i>Create new user
+    </a>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-body p-0 table-responsive">
+    <table class="table table-hover mb-0">
+      <thead class="thead-light">
+        <tr>
+          <th>Username</th>
+          <th>Email</th>
+          <th>Role</th>
+          <th>MFA</th>
+          <th>Status</th>
+          <th>Last login</th>
+          <th>Created</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for u in users %}
+      <tr class="{% if not u.is_active %}text-muted{% endif %}">
+        <td>
+          <b>{{ u.username }}</b>
+          {% if u.id == current_user_id %}
+            <span class="badge badge-secondary ml-1">you</span>
+          {% endif %}
+        </td>
+        <td>{{ u.email }}</td>
+        <td>
+          {% if u.role == 'admin' %}
+            <span class="badge badge-danger">admin</span>
+          {% elif u.role == 'analyst' %}
+            <span class="badge badge-warning">analyst</span>
+          {% else %}
+            <span class="badge badge-secondary">readonly</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if u.mfa_enabled %}
+            <i class="fas fa-check-circle text-success" title="MFA enabled"></i>
+          {% else %}
+            <i class="fas fa-times-circle text-muted" title="MFA disabled"></i>
+          {% endif %}
+        </td>
+        <td>
+          {% if u.is_active %}
+            <span class="badge badge-success">Active</span>
+          {% else %}
+            <span class="badge badge-danger">Inactive</span>
+          {% endif %}
+        </td>
+        <td class="small text-muted text-nowrap">
+          {{ u.last_login[:16] if u.last_login else 'Never' }}
+        </td>
+        <td class="small text-muted text-nowrap">
+          {{ u.created_at[:10] if u.created_at else '—' }}
+        </td>
+        <td>
+          <div class="btn-group btn-group-sm">
+            <a href="{{ url_for('dashboard.user_edit', user_id=u.id) }}"
+               class="btn btn-outline-primary" title="Edit">
+              <i class="fas fa-edit"></i>
+            </a>
+
+            {% if u.id != current_user_id %}
+            {% set toggle_label = "Deactivate" if u.is_active else "Activate" %}
+            <form method="post"
+                  action="{{ url_for('dashboard.user_toggle', user_id=u.id) }}"
+                  style="display:inline"
+                  onsubmit="return confirm('{{ toggle_label }} {{ u.username }}?')">
+              <button class="btn btn-outline-{{ 'warning' if u.is_active else 'success' }}" title="{{ toggle_label }}">
+                <i class="fas fa-{{ 'user-slash' if u.is_active else 'user-check' }}"></i>
+              </button>
+            </form>
+            {% endif %}
+
+            {% if u.mfa_enabled %}
+            <form method="post"
+                  action="{{ url_for('dashboard.user_reset_mfa', user_id=u.id) }}"
+                  style="display:inline"
+                  onsubmit="return confirm('Reset MFA for {{ u.username }}? They will need to set it up again.')">
+              <button class="btn btn-outline-secondary" title="Reset MFA">
+                <i class="fas fa-key"></i>
+              </button>
+            </form>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="8" class="text-center text-muted p-4">No users found.</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card mt-3">
+  <div class="card-header border-0">
+    <h3 class="card-title"><i class="fas fa-info-circle mr-2"></i>Role permissions</h3>
+  </div>
+  <div class="card-body p-0">
+    <table class="table table-sm mb-0">
+      <thead class="thead-light">
+        <tr>
+          <th>Permission</th>
+          <th class="text-center">Admin</th>
+          <th class="text-center">Analyst</th>
+          <th class="text-center">Read-only</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for perm, roles in [
+          ('View alerts & clients',         ['admin','analyst','readonly']),
+          ('Review / mark alerts',          ['admin','analyst']),
+          ('Trigger remote scan / rehash',  ['admin','analyst']),
+          ('Edit policies',                 ['admin']),
+          ('Manage USB allowlist',          ['admin']),
+          ('Manage users',                  ['admin']),
+          ('View audit log',                ['admin']),
+          ('Export reports',                ['admin','analyst','readonly']),
+        ] %}
+        <tr>
+          <td>{{ perm }}</td>
+          {% for r in ['admin','analyst','readonly'] %}
+          <td class="text-center">
+            {% if r in roles %}
+              <i class="fas fa-check text-success"></i>
+            {% else %}
+              <i class="fas fa-times text-muted"></i>
+            {% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

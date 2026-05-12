@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}{{ client.hostname }}{% endblock %}
+{% block page_header %}<i class="fas fa-desktop mr-2"></i>{{ client.hostname }}{% endblock %}
+{% block content %}
+<div class="row">
+  <div class="col-md-4">
+    <div class="card card-primary card-outline">
+      <div class="card-body">
+        <div class="d-flex align-items-center mb-3">
+          {% if client.is_online %}<span class="online-dot mr-2"></span><b class="text-success">Online</b>
+          {% else %}<span class="offline-dot mr-2"></span><b class="text-danger">Offline</b>{% endif %}
+        </div>
+        <table class="table table-sm table-borderless mb-0">
+          <tr><th>Hostname</th><td>{{ client.hostname }}</td></tr>
+          <tr><th>OS</th><td>{{ client.os_type }} {{ client.os_version }}</td></tr>
+          <tr><th>IP</th><td class="text-monospace">{{ client.ip_address or '—' }}</td></tr>
+          <tr><th>Agent v</th><td>{{ client.agent_version }}</td></tr>
+          <tr><th>Last seen</th><td>{{ client.last_seen_ago }}</td></tr>
+          <tr><th>CPU</th><td>{{ "%.0f%%"|format(client.cpu_percent) if client.cpu_percent is not none else '—' }}</td></tr>
+          <tr><th>RAM</th><td>{{ "%.0f%%"|format(client.ram_percent) if client.ram_percent is not none else '—' }}</td></tr>
+          <tr><th>ID</th><td class="text-monospace small">{{ client.id }}</td></tr>
+        </table>
+      </div>
+    </div>
+    {% if role in ['admin', 'analyst'] %}
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Remote actions</h3></div>
+      <div class="card-body">
+        <form method="post" action="{{ url_for('dashboard.rescan', client_id=client.id) }}" class="mb-2">
+          <button class="btn btn-warning btn-block">
+            <i class="fas fa-search mr-1"></i>Trigger DLP scan
+          </button>
+        </form>
+        <form method="post" action="{{ url_for('dashboard.rehash', client_id=client.id) }}">
+          <button class="btn btn-info btn-block">
+            <i class="fas fa-fingerprint mr-1"></i>Rebuild FIM baseline
+          </button>
+        </form>
+      </div>
+    </div>
+    {% if role == 'admin' %}
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Per-agent policy</h3></div>
+      <div class="card-body">
+        <a href="{{ url_for('dashboard.policy_client', client_id=client.id) }}" class="btn btn-outline-primary btn-block">
+          <i class="fas fa-file-alt mr-1"></i>Edit policy overrides
+        </a>
+      </div>
+    </div>
+    {% endif %}
+    {% endif %}
+  </div>
+
+  <div class="col-md-8">
+    <div class="card">
+      <div class="card-header border-0">
+        <h3 class="card-title"><i class="fas fa-bell mr-2"></i>Recent alerts</h3>
+        <div class="card-tools">
+          <a href="{{ url_for('dashboard.alerts') }}?client_id={{ client.id }}" class="btn btn-sm btn-outline-secondary">All alerts</a>
+        </div>
+      </div>
+      <div class="card-body p-0 table-responsive">
+        <table class="table table-sm table-hover mb-0">
+          <thead class="thead-light">
+            <tr><th>Severity</th><th>Type</th><th>File / Detail</th><th>Time</th></tr>
+          </thead>
+          <tbody>
+          {% for a in recent_alerts %}
+          {% set sev = a.severity | lower %}
+          <tr>
+            <td><span class="badge badge-{{ sev }}">{{ sev | capitalize }}</span></td>
+            <td><code>{{ a.type }}</code></td>
+            <td class="small text-truncate" style="max-width:200px">
+              {{ a.file_path or (a.details | string)[:60] or '—' }}
+            </td>
+            <td class="small text-muted text-nowrap">{{ a.received_at[:16] if a.received_at else '—' }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" class="text-center text-muted p-3">No alerts from this agent.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

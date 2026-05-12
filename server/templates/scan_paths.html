@@ -1,0 +1,190 @@
+{% extends "base.html" %}
+{% block title %}DLP Scan Paths{% endblock %}
+{% block page_header %}<i class="fas fa-folder-open mr-2"></i>DLP Scan Paths{% endblock %}
+{% block content %}
+
+<div class="alert alert-info">
+  <i class="fas fa-info-circle mr-2"></i>
+  Scan paths tell the agent <b>which folders to search for PII</b>.
+  Global paths apply to all agents. Per-agent paths are scanned in addition to global ones.
+  The scanner runs every hour and on demand from the
+  <a href="{{ url_for('dashboard.clients') }}">Agents page</a>.
+</div>
+
+<div class="row">
+
+  <!-- Left: Add path form -->
+  <div class="col-md-4">
+    <div class="card card-primary card-outline">
+      <div class="card-header"><h3 class="card-title">Add scan path</h3></div>
+      <div class="card-body">
+        <form method="post">
+          <input type="hidden" name="action" value="add">
+
+          <div class="form-group">
+            <label>Folder path <span class="text-danger">*</span></label>
+            <input name="path" type="text" class="form-control font-monospace"
+                   placeholder="e.g. C:\Users\Public\Documents"
+                   required id="path-input">
+            <small class="text-muted">
+              Windows: <code>C:\Folder\Path</code><br>
+              Linux: <code>/home/user/documents</code>
+            </small>
+          </div>
+
+          <div class="form-group">
+            <label>Scope</label>
+            <select name="scope" class="form-control" id="scope-select"
+                    onchange="toggleAgent()">
+              <option value="global">Global — all agents</option>
+              <option value="agent">Specific agent only</option>
+            </select>
+          </div>
+
+          <div class="form-group" id="agent-select-group" style="display:none">
+            <label>Agent</label>
+            <select name="client_id" class="form-control">
+              <option value="">— select agent —</option>
+              {% for c in clients %}
+              <option value="{{ c.id }}">{{ c.hostname }}</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <!-- Common path shortcuts -->
+          <div class="form-group">
+            <label class="text-muted small">Quick insert</label><br>
+            {% set shortcuts = [
+              ('C:\\Users\\Public\\Documents', 'Public Docs'),
+              ('C:\\Users', 'All Users'),
+              ('C:\\Shared', 'Shared Drive'),
+              ('D:\\Data', 'D:\\Data'),
+            ] %}
+            {% for spath, slabel in shortcuts %}
+            <button type="button" class="btn btn-xs btn-outline-secondary mb-1"
+                    onclick="document.getElementById('path-input').value='{{ spath }}'">
+              {{ slabel }}
+            </button>
+            {% endfor %}
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-block">
+            <i class="fas fa-plus mr-1"></i>Add path
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right: Current paths -->
+  <div class="col-md-8">
+
+    <!-- Global paths -->
+    <div class="card">
+      <div class="card-header border-0">
+        <h3 class="card-title">
+          <i class="fas fa-globe mr-2 text-primary"></i>
+          Global scan paths
+          <span class="badge badge-secondary ml-1">{{ global_paths | length }}</span>
+        </h3>
+        <div class="card-tools">
+          <small class="text-muted">Applied to all agents</small>
+        </div>
+      </div>
+      <div class="card-body p-0">
+        {% if global_paths %}
+        <table class="table table-sm table-hover mb-0">
+          <tbody>
+          {% for p in global_paths %}
+          <tr>
+            <td class="font-monospace small">{{ p }}</td>
+            <td class="text-right" style="width:60px">
+              {% set gpath = p %}
+              <form method="post" style="display:inline"
+                    onsubmit="return confirm('Remove this global scan path?')">
+                <input type="hidden" name="action" value="remove_global">
+                <input type="hidden" name="path" value="{{ gpath }}">
+                <button class="btn btn-xs btn-outline-danger">
+                  <i class="fas fa-times"></i>
+                </button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <div class="text-center text-muted p-4">
+          <i class="fas fa-folder-open fa-2x mb-2 d-block"></i>
+          No global scan paths defined.<br>
+          <small>Add a path to start scanning all agents.</small>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Per-agent paths -->
+    <div class="card mt-3">
+      <div class="card-header border-0">
+        <h3 class="card-title">
+          <i class="fas fa-desktop mr-2 text-info"></i>
+          Per-agent scan paths
+        </h3>
+        <div class="card-tools">
+          <small class="text-muted">Scanned in addition to global paths</small>
+        </div>
+      </div>
+      <div class="card-body p-0">
+        {% if agent_paths %}
+        {% for ap in agent_paths %}
+        <div class="border-bottom p-2">
+          <div class="font-weight-bold small mb-1">
+            <i class="fas fa-desktop mr-1 text-info"></i>{{ ap.hostname }}
+            <span class="text-monospace text-muted" style="font-size:10px">
+              ({{ ap.client_id[:8] }}…)
+            </span>
+          </div>
+          <table class="table table-sm mb-0">
+            <tbody>
+            {% for p in ap.paths %}
+            <tr>
+              <td class="font-monospace small">{{ p }}</td>
+              <td class="text-right" style="width:60px">
+                {% set apath = p %}
+                {% set aclient = ap.client_id %}
+                <form method="post" style="display:inline"
+                      onsubmit="return confirm('Remove this agent scan path?')">
+                  <input type="hidden" name="action" value="remove_agent">
+                  <input type="hidden" name="path" value="{{ apath }}">
+                  <input type="hidden" name="client_id" value="{{ aclient }}">
+                  <button class="btn btn-xs btn-outline-danger">
+                    <i class="fas fa-times"></i>
+                  </button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endfor %}
+        {% else %}
+        <div class="text-center text-muted p-4">
+          No per-agent scan paths defined.
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function toggleAgent() {
+  var scope = document.getElementById('scope-select').value;
+  document.getElementById('agent-select-group').style.display =
+    scope === 'agent' ? 'block' : 'none';
+}
+</script>
+{% endblock %}

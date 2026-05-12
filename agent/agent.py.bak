@@ -1,0 +1,254 @@
+"""
+agent.py — Orchestrator for the SMB DLP+FIM agent.
+
+Starts all modules as daemon threads in the correct order:
+  1. logger        — logging infrastructure (implicit, imported by all)
+  2. client_register — register/re-register with server
+  3. policy_sync   — pull policy from server, write to cache
+  4. alert_sender  — flush any queued alerts from previous run
+  5. fim_monitor   — start real-time + interval file integrity monitoring
+  6. usb_monitor   — start WMI USB device monitoring (Windows only)
+  7. scanner       — start scheduled PII content scanner
+  8. heartbeat     — send periodic health ping to server
+
+Shutdown: Ctrl+C or SIGTERM triggers graceful stop of all threads.
+
+Usage:
+    python agent.py
+    python agent.py --server http://192.168.1.100:5000
+"""
+
+import argparse
+import json
+import os
+import platform
+import signal
+import sys
+import threading
+import time
+
+import psutil
+import requests
+
+from logger import get_logger
+from alert_sender import flush_now, send_alert
+from client_register import ensure_registered, get_client_id
+from policy_sync import PolicySync, get_current_policy
+from fim_monitor import FIMMonitor
+from scanner import Scanner
+
+log = get_logger(__name__)
+
+_BASE        = os.path.dirname(__file__)
+_POLICY_FILE = os.path.join(_BASE, "config", "policy.json")
+
+AGENT_VERSION    = "1.1"
+HEARTBEAT_INTERVAL = 60   # seconds
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# HEARTBEAT
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _send_heartbeat(client_id: str, server_url: str):
+    try:
+        payload = {
+            "client_id":     client_id,
+            "cpu_percent":   psutil.cpu_percent(interval=1),
+            "ram_percent":   psutil.virtual_memory().percent,
+            "agent_version": AGENT_VERSION,
+        }
+        resp = requests.post(
+            f"{server_url}/api/heartbeat",
+            json=payload,
+            timeout=8,
+        )
+        if resp.status_code == 200:
+            log.debug(f"Heartbeat sent. CPU={payload['cpu_percent']}% RAM={payload['ram_percent']}%")
+        else:
+            log.warning(f"Heartbeat rejected: {resp.status_code}")
+    except Exception as e:
+        log.warning(f"Heartbeat failed: {e}")
+
+
+def _heartbeat_loop(stop_event: threading.Event, client_id: str):
+    while not stop_event.is_set():
+        pol = get_current_policy()
+        server_url = pol.get("server_url", "http://127.0.0.1:5000")
+        _send_heartbeat(client_id, server_url)
+        stop_event.wait(timeout=HEARTBEAT_INTERVAL)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# STARTUP POLICY BOOTSTRAP
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _bootstrap_policy(server_url: str, client_id: str):
+    """
+    On first run there may be no cached policy.json yet.
+    Try to fetch policy immediately before starting other modules.
+    """
+    if os.path.exists(_POLICY_FILE):
+        log.info("Cached policy found.")
+        return
+
+    log.info("No cached policy — fetching from server before starting modules.")
+    try:
+        resp = requests.get(
+            f"{server_url}/api/policy/{client_id}",
+            timeout=10,
+        )
+        if resp.status_code == 200:
+            pol = resp.json()
+            pol.pop("_commands", None)
+            pol["server_url"] = server_url
+            os.makedirs(os.path.dirname(_POLICY_FILE), exist_ok=True)
+            with open(_POLICY_FILE, "w") as f:
+                json.dump(pol, f, indent=2)
+            log.info("Policy bootstrapped from server.")
+        else:
+            log.warning(f"Policy bootstrap failed ({resp.status_code}) — using defaults.")
+    except Exception as e:
+        log.warning(f"Policy bootstrap error: {e} — modules will use defaults.")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# MAIN
+# ══════════════════════════════════════════════════════════════════════════════
+
+def main():
+    parser = argparse.ArgumentParser(description="SMB DLP Agent")
+    parser.add_argument(
+        "--server",
+        default="http://127.0.0.1:5000",
+        help="Server base URL (default: http://127.0.0.1:5000)",
+    )
+    args = parser.parse_args()
+    server_url = args.server.rstrip("/")
+
+    log.info("=" * 60)
+    log.info(f"  SMB DLP Agent v{AGENT_VERSION} starting")
+    log.info(f"  Platform : {platform.system()} {platform.release()}")
+    log.info(f"  Server   : {server_url}")
+    log.info("=" * 60)
+
+    # ── 1. Register with server ───────────────────────────────────────────────
+    # Write server_url into policy cache so all modules can read it
+    os.makedirs(os.path.join(_BASE, "config"), exist_ok=True)
+    _tmp_policy = {}
+    if os.path.exists(_POLICY_FILE):
+        try:
+            with open(_POLICY_FILE) as f:
+                _tmp_policy = json.load(f)
+        except Exception:
+            pass
+    _tmp_policy["server_url"] = server_url
+    with open(_POLICY_FILE, "w") as f:
+        json.dump(_tmp_policy, f, indent=2)
+
+    client_id = ensure_registered()
+
+    # ── 2. Bootstrap policy if first run ─────────────────────────────────────
+    _bootstrap_policy(server_url, client_id)
+
+    # ── 3. Flush any queued alerts from previous run ──────────────────────────
+    log.info("Flushing queued alerts from previous session...")
+    flush_now()
+
+    # ── 4. Module instances ───────────────────────────────────────────────────
+    stop_event = threading.Event()
+    fim        = FIMMonitor()
+    scanner    = Scanner()
+
+    # Callbacks wired into policy_sync
+    def on_policy_change(new_policy):
+        log.info("Policy changed — modules will use updated settings on next cycle.")
+        # FIM could restart watchdog if paths changed — for now just log
+        # Full dynamic path reload can be added in a future iteration
+
+    def on_rescan():
+        log.info("Remote rescan triggered.")
+        scanner.scan_now()
+
+    def on_rehash():
+        log.info("Remote rehash triggered.")
+        fim.rebuild_baseline()
+
+    policy_sync = PolicySync(
+        on_policy_change=on_policy_change,
+        on_rescan=on_rescan,
+        on_rehash=on_rehash,
+    )
+
+    # USB monitor (Windows only)
+    usb_monitor = None
+    if platform.system() == "Windows":
+        from usb_monitor import USBMonitor
+        usb_monitor = USBMonitor()
+
+    # ── 5. Start all modules ──────────────────────────────────────────────────
+    log.info("Starting all agent modules...")
+
+    policy_sync.start()
+    time.sleep(2)   # let policy sync complete one pass before FIM/scanner start
+
+    fim.start()
+
+    if usb_monitor:
+        usb_monitor.start()
+
+    scanner.start()
+
+    # Heartbeat thread
+    hb_thread = threading.Thread(
+        target=_heartbeat_loop,
+        args=(stop_event, client_id),
+        name="heartbeat",
+        daemon=True,
+    )
+    hb_thread.start()
+
+    log.info("All modules started. Agent is running. Press Ctrl+C to stop.")
+
+    # ── 6. Startup alert ─────────────────────────────────────────────────────
+    send_alert(
+        alert_type="SYSTEM",
+        severity="info",
+        details={
+            "event":   "agent_started",
+            "version": AGENT_VERSION,
+            "os":      f"{platform.system()} {platform.release()}",
+        },
+    )
+
+    # ── 7. Wait for shutdown signal ───────────────────────────────────────────
+    def _shutdown(signum=None, frame=None):
+        log.info("Shutdown signal received. Stopping all modules...")
+        stop_event.set()
+        scanner.stop()
+        fim.stop()
+        if usb_monitor:
+            usb_monitor.stop()
+        policy_sync.stop()
+
+        send_alert(
+            alert_type="SYSTEM",
+            severity="info",
+            details={"event": "agent_stopped"},
+        )
+        log.info("Agent shutdown complete.")
+        sys.exit(0)
+
+    signal.signal(signal.SIGINT,  _shutdown)
+    signal.signal(signal.SIGTERM, _shutdown)
+
+    # Keep main thread alive
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        _shutdown()
+
+
+if __name__ == "__main__":
+    main()

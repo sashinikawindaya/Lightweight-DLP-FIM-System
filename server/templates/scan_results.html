@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+{% block title %}DLP Scan Results{% endblock %}
+{% block page_header %}<i class="fas fa-search mr-2"></i>DLP Scan Results{% endblock %}
+{% block content %}
+
+<!-- Summary cards -->
+<div class="row mb-3">
+  <div class="col-md-3 col-6">
+    <div class="small-box bg-danger">
+      <div class="inner"><h3>{{ critical }}</h3><p>Critical (unreviewed)</p></div>
+      <div class="icon"><i class="fas fa-exclamation-triangle"></i></div>
+      <a href="?severity=critical&reviewed=no" class="small-box-footer">Filter <i class="fas fa-arrow-circle-right"></i></a>
+    </div>
+  </div>
+  <div class="col-md-3 col-6">
+    <div class="small-box bg-warning">
+      <div class="inner"><h3>{{ high }}</h3><p>High (unreviewed)</p></div>
+      <div class="icon"><i class="fas fa-exclamation-circle"></i></div>
+      <a href="?severity=high&reviewed=no" class="small-box-footer">Filter <i class="fas fa-arrow-circle-right"></i></a>
+    </div>
+  </div>
+  <div class="col-md-3 col-6">
+    <div class="small-box bg-info">
+      <div class="inner"><h3>{{ total }}</h3><p>Total scan findings</p></div>
+      <div class="icon"><i class="fas fa-file-alt"></i></div>
+      <a href="?" class="small-box-footer">View all <i class="fas fa-arrow-circle-right"></i></a>
+    </div>
+  </div>
+  <div class="col-md-3 col-6">
+    <div class="small-box bg-success">
+      <div class="inner"><h3>{{ total - unreviewed }}</h3><p>Reviewed</p></div>
+      <div class="icon"><i class="fas fa-check-circle"></i></div>
+      <a href="?reviewed=yes" class="small-box-footer">View <i class="fas fa-arrow-circle-right"></i></a>
+    </div>
+  </div>
+</div>
+
+<!-- Filters -->
+<div class="card card-outline card-primary mb-3">
+  <div class="card-header"><h3 class="card-title">Filters</h3></div>
+  <div class="card-body">
+    <form method="get" class="form-inline flex-wrap" style="gap:8px">
+      <select name="client_id" class="form-control form-control-sm">
+        <option value="">All agents</option>
+        {% for c in clients %}
+        <option value="{{ c.id }}" {% if f_client == c.id %}selected{% endif %}>{{ c.hostname }}</option>
+        {% endfor %}
+      </select>
+      <select name="severity" class="form-control form-control-sm">
+        <option value="">All severities</option>
+        {% for s in ['critical','high','medium','low'] %}
+        <option {% if f_severity == s %}selected{% endif %}>{{ s }}</option>
+        {% endfor %}
+      </select>
+      <select name="reviewed" class="form-control form-control-sm">
+        <option value="">All</option>
+        <option value="no"  {% if f_reviewed == 'no'  %}selected{% endif %}>Unreviewed</option>
+        <option value="yes" {% if f_reviewed == 'yes' %}selected{% endif %}>Reviewed</option>
+      </select>
+      {% if all_rules %}
+      <select name="rule" class="form-control form-control-sm">
+        <option value="">All rules</option>
+        {% for r in all_rules %}
+        <option {% if f_rule == r %}selected{% endif %}>{{ r }}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
+      <button class="btn btn-sm btn-primary">Filter</button>
+      <a href="{{ url_for('dashboard.scan_results') }}" class="btn btn-sm btn-secondary">Clear</a>
+      <a href="/api/reports/alerts?format=csv&type=SCAN{% if f_client %}&client_id={{ f_client }}{% endif %}{% if f_severity %}&severity={{ f_severity }}{% endif %}"
+         class="btn btn-sm btn-outline-secondary ml-auto">
+        <i class="fas fa-download mr-1"></i>Export CSV
+      </a>
+    </form>
+  </div>
+</div>
+
+<!-- Results -->
+{% if results %}
+{% for r in results %}
+{% set sev = r.severity | lower %}
+<div class="card mb-2 {% if sev == 'critical' %}border-danger{% elif sev == 'high' %}border-warning{% endif %}">
+  <div class="card-header py-2 {% if sev == 'critical' %}bg-danger text-white{% elif sev == 'high' %}bg-warning{% else %}bg-light{% endif %}">
+    <div class="d-flex align-items-center justify-content-between flex-wrap">
+      <div>
+        <span class="badge badge-{{ sev }} mr-2">{{ sev | capitalize }}</span>
+        <i class="fas fa-file mr-1"></i>
+        <code class="{% if sev == 'critical' %}text-white{% endif %}" style="font-size:12px">
+          {{ r.file_path or 'Unknown file' }}
+        </code>
+      </div>
+      <div class="d-flex align-items-center" style="gap:8px">
+        <small class="{% if sev == 'critical' %}text-white-50{% else %}text-muted{% endif %}">
+          {{ r.client_id[:8] }}… &bull;
+          {{ r.received_at[:16] if r.received_at else '—' }}
+        </small>
+        {% if r.reviewed %}
+          <span class="badge badge-success">Reviewed</span>
+        {% else %}
+          {% if role in ['admin', 'analyst'] %}
+          <form method="post"
+                action="{{ url_for('dashboard.review_scan_result', alert_id=r.id) }}"
+                style="display:inline">
+            <button class="btn btn-xs btn-outline-{% if sev == 'critical' %}light{% else %}success{% endif %}">
+              Mark reviewed
+            </button>
+          </form>
+          {% endif %}
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  <div class="card-body py-2">
+    <!-- Rules matched badges -->
+    <div class="mb-2">
+      {% for rule in r.rules_matched %}
+        <span class="badge badge-secondary mr-1">{{ rule }}</span>
+      {% endfor %}
+      <small class="text-muted ml-1">{{ r.findings_count }} finding(s) in this file</small>
+    </div>
+
+    <!-- Individual findings table -->
+    {% if r.findings %}
+    <table class="table table-sm table-bordered mb-0" style="font-size:12px">
+      <thead class="thead-light">
+        <tr>
+          <th>Rule</th>
+          <th>Category</th>
+          <th>Severity</th>
+          <th>Matched value (redacted)</th>
+          <th>Offset</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for f in r.findings %}
+      {% set fsev = f.get('severity','medium') | lower %}
+      <tr>
+        <td><b>{{ f.get('rule','?') }}</b></td>
+        <td><span class="badge badge-light border">{{ f.get('category','') }}</span></td>
+        <td><span class="badge badge-{{ fsev }}">{{ fsev | capitalize }}</span></td>
+        <td><code>{{ f.get('match','****') }}</code></td>
+        <td class="text-muted">char {{ f.get('offset', '?') }}</td>
+      </tr>
+      {% endfor %}
+      {% if r.findings_count > r.findings | length %}
+      <tr>
+        <td colspan="5" class="text-center text-muted">
+          … and {{ r.findings_count - (r.findings | length) }} more finding(s) not shown
+        </td>
+      </tr>
+      {% endif %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
+</div>
+{% endfor %}
+
+<!-- Pagination -->
+{% if pages > 1 %}
+<nav><ul class="pagination pagination-sm">
+  {% for p in range(1, pages + 1) %}
+  <li class="page-item {% if p == page %}active{% endif %}">
+    <a class="page-link"
+       href="?page={{ p }}&client_id={{ f_client }}&severity={{ f_severity }}&reviewed={{ f_reviewed }}&rule={{ f_rule }}">
+      {{ p }}
+    </a>
+  </li>
+  {% endfor %}
+</ul></nav>
+{% endif %}
+
+{% else %}
+<div class="card">
+  <div class="card-body text-center text-muted p-5">
+    <i class="fas fa-search fa-3x mb-3 d-block"></i>
+    {% if f_client or f_severity or f_reviewed or f_rule %}
+      No scan results match the selected filters.
+      <a href="{{ url_for('dashboard.scan_results') }}">Clear filters</a>
+    {% else %}
+      No DLP scan results yet. Results appear here after the agent runs a scan.<br>
+      <small>Trigger a scan from the
+        <a href="{{ url_for('dashboard.clients') }}">Agents page</a>
+        or wait for the scheduled hourly scan.
+      </small>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+{% endblock %}

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sign In | SMB DLP+FIM</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@3/dist/css/adminlte.min.css">
+</head>
+<body class="hold-transition login-page">
+<div class="login-box">
+  <div class="login-logo">
+    <b><i class="fas fa-shield-alt mr-2"></i>SMB DLP+FIM</b>
+  </div>
+  <div class="card">
+    <div class="card-body login-card-body">
+      <p class="login-box-msg">
+        {% if mfa_required %}Enter your authenticator code{% else %}Sign in to continue{% endif %}
+      </p>
+
+      {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}{% for cat, msg in messages %}
+        <div class="alert alert-{{ cat }} py-2 mb-2">{{ msg }}</div>
+      {% endfor %}{% endif %}{% endwith %}
+
+      {% if mfa_required %}
+      <form method="post">
+        <input type="hidden" name="step" value="mfa">
+        <div class="input-group mb-3">
+          <input name="totp_code" type="text" class="form-control text-center"
+                 placeholder="6-digit code" maxlength="6" autofocus autocomplete="off">
+          <div class="input-group-append">
+            <div class="input-group-text"><i class="fas fa-key"></i></div>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Verify</button>
+      </form>
+      {% else %}
+      <form method="post">
+        <div class="input-group mb-3">
+          <input name="username" type="text" class="form-control" placeholder="Username" required autofocus>
+          <div class="input-group-append">
+            <div class="input-group-text"><i class="fas fa-user"></i></div>
+          </div>
+        </div>
+        <div class="input-group mb-3">
+          <input name="password" type="password" class="form-control" placeholder="Password" required>
+          <div class="input-group-append">
+            <div class="input-group-text"><i class="fas fa-lock"></i></div>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Sign In</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/jquery/dist/jquery.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/admin-lte@3/dist/js/adminlte.min.js"></script>
+</body>
+</html>

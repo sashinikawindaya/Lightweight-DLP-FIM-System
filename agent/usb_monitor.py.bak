@@ -1,0 +1,365 @@
+"""
+usb_monitor.py — USB Device Monitor for the SMB DLP agent (Windows).
+
+Flow on USB insertion:
+  1. WMI event fires instantly via __InstanceCreationEvent on Win32_DiskDrive
+  2. Extract serial number from device PNP string
+  3. Check serial against allowlist in local policy.json
+  4. If ALLOWED  → send INFO alert, log
+  5. If BLOCKED  → disable USBSTOR via registry (Start = 4)
+                 → send HIGH alert
+                 → attempt device eject via DeviceIoControl
+
+On USB removal:
+  - Re-enable USBSTOR if it was disabled (Start = 3)
+  - Send INFO alert
+
+Requires: pywin32, wmi
+Install:  pip install pywin32 wmi
+
+Usage (run as a thread in agent.py):
+    from usb_monitor import USBMonitor
+    usb = USBMonitor()
+    usb.start()
+    usb.stop()
+"""
+
+import json
+import os
+import re
+import threading
+import time
+
+from logger import get_logger
+from alert_sender import send_alert
+from policy_sync import get_current_policy
+
+log = get_logger(__name__)
+
+# ── Registry path for USBSTOR service ─────────────────────────────────────────
+_USBSTOR_REG_KEY  = r"SYSTEM\CurrentControlSet\Services\USBSTOR"
+_REG_START_ENABLE = 3   # demand-start (normal)
+_REG_START_DISABLE = 4  # disabled
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# REGISTRY HELPERS  (pywin32)
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _set_usbstor(start_value: int) -> bool:
+    """
+    Set HKLM\\SYSTEM\\CurrentControlSet\\Services\\USBSTOR\\Start.
+    4 = disabled (block all USB storage)
+    3 = demand-start (allow USB storage)
+    Requires admin privileges.
+    """
+    try:
+        import winreg
+        key = winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            _USBSTOR_REG_KEY,
+            0,
+            winreg.KEY_SET_VALUE,
+        )
+        winreg.SetValueEx(key, "Start", 0, winreg.REG_DWORD, start_value)
+        winreg.CloseKey(key)
+        action = "disabled" if start_value == _REG_START_DISABLE else "enabled"
+        log.info(f"USBSTOR service {action} (Start={start_value})")
+        return True
+    except PermissionError:
+        log.error("Cannot modify USBSTOR registry — run agent as Administrator.")
+        return False
+    except Exception as e:
+        log.error(f"USBSTOR registry error: {e}")
+        return False
+
+
+def _eject_device(drive_letter: str) -> bool:
+    """
+    Attempt to eject a USB storage device by drive letter (e.g. 'E').
+    Uses win32file.DeviceIoControl with IOCTL_STORAGE_EJECT_MEDIA.
+    """
+    try:
+        import win32file
+        import win32con
+        IOCTL_STORAGE_EJECT_MEDIA = 0x2D4808
+        handle = win32file.CreateFile(
+            f"\\\\.\\{drive_letter}:",
+            win32con.GENERIC_READ | win32con.GENERIC_WRITE,
+            win32con.FILE_SHARE_READ | win32con.FILE_SHARE_WRITE,
+            None,
+            win32con.OPEN_EXISTING,
+            0,
+            None,
+        )
+        win32file.DeviceIoControl(handle, IOCTL_STORAGE_EJECT_MEDIA, None, 0)
+        handle.Close()
+        log.info(f"Drive {drive_letter}: ejected.")
+        return True
+    except Exception as e:
+        log.warning(f"Eject failed for drive {drive_letter}: {e}")
+        return False
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# SERIAL EXTRACTION
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _extract_serial(pnp_device_id: str) -> str:
+    """
+    Extract serial number from Win32_DiskDrive.PNPDeviceID.
+    Example: USBSTOR\\DISK&VEN_SAMSUNG&PROD_FLASH_DRIVE&REV_1100\\AA00000000012345&0
+    Returns the segment before the &0 suffix as the serial.
+    """
+    if not pnp_device_id:
+        return "UNKNOWN"
+    parts = pnp_device_id.split("\\")
+    if len(parts) >= 3:
+        serial_part = parts[-1]
+        # Strip trailing &<digit>
+        serial = re.sub(r"&\d+$", "", serial_part).strip()
+        return serial or "UNKNOWN"
+    return "UNKNOWN"
+
+
+def _get_drive_letter(serial: str) -> str | None:
+    """
+    Try to find the drive letter for a USB device with the given serial.
+    Uses WMI to correlate disk → partition → logical disk.
+    """
+    try:
+        import wmi
+        c = wmi.WMI()
+        for disk in c.Win32_DiskDrive():
+            if serial.lower() in (disk.SerialNumber or "").lower():
+                for part in disk.associators("Win32_DiskDriveToDiskPartition"):
+                    for logical in part.associators("Win32_LogicalDiskToPartition"):
+                        letter = logical.DeviceID.replace(":", "")
+                        return letter
+    except Exception:
+        pass
+    return None
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# ALLOWLIST CHECK
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _is_allowed(serial: str) -> bool:
+    pol      = get_current_policy()
+    usb_cfg  = pol.get("usb", {})
+    allowlist = usb_cfg.get("allowed_serials", [])
+    return serial in allowlist
+
+
+def _should_block() -> bool:
+    pol = get_current_policy()
+    return pol.get("usb", {}).get("block_unauthorized", True)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# USB MONITOR CLASS
+# ══════════════════════════════════════════════════════════════════════════════
+
+class USBMonitor:
+    """
+    Monitors USB storage device insertions and removals using WMI events.
+    Blocks unauthorized devices via USBSTOR registry key.
+    """
+
+    def __init__(self):
+        self._stop_event = threading.Event()
+        self._thread     = threading.Thread(
+            target=self._run, name="usb-monitor", daemon=True
+        )
+        self._blocked_serials: set[str] = set()
+        self._wmi_available = False
+
+    # ── Public ──────────────────────────────────────────────────────────────
+
+    def start(self):
+        try:
+            import wmi   # noqa: F401
+            import win32file  # noqa: F401
+            self._wmi_available = True
+        except ImportError:
+            log.warning("pywin32/wmi not available — USB monitor running in detection-only mode.")
+
+        log.info("USBMonitor starting.")
+        self._thread.start()
+
+    def stop(self):
+        self._stop_event.set()
+        self._thread.join(timeout=5)
+        # Re-enable USBSTOR on clean shutdown
+        if self._blocked_serials:
+            _set_usbstor(_REG_START_ENABLE)
+        log.info("USBMonitor stopped.")
+
+    # ── Main loop ────────────────────────────────────────────────────────────
+
+    def _run(self):
+        if not self._wmi_available:
+            self._run_polling()
+            return
+
+        try:
+            import wmi
+            c = wmi.WMI()
+
+            # Watch for new disk drive insertions
+            insertion_watcher = c.Win32_DiskDrive.watch_for(
+                notification_type="creation",
+                delay_secs=1,
+            )
+            # Watch for removals
+            removal_watcher = c.Win32_DiskDrive.watch_for(
+                notification_type="deletion",
+                delay_secs=1,
+            )
+
+            log.info("USB WMI event watchers registered.")
+
+            while not self._stop_event.is_set():
+                # Check insertion (non-blocking with timeout)
+                try:
+                    disk = insertion_watcher(timeout_ms=500)
+                    if disk:
+                        self._on_insert(disk)
+                except wmi.x_wmi_timed_out:
+                    pass
+                except Exception as e:
+                    log.error(f"USB insertion watcher error: {e}")
+
+                # Check removal
+                try:
+                    disk = removal_watcher(timeout_ms=500)
+                    if disk:
+                        self._on_remove(disk)
+                except wmi.x_wmi_timed_out:
+                    pass
+                except Exception as e:
+                    log.error(f"USB removal watcher error: {e}")
+
+        except Exception as e:
+            log.error(f"USB WMI setup failed: {e}. Falling back to polling.")
+            self._run_polling()
+
+    def _run_polling(self):
+        """
+        Fallback polling mode — checks connected drives every 3 seconds.
+        Less responsive than WMI events but works without pywin32.
+        """
+        log.info("USB monitor running in polling mode (3s interval).")
+        known_serials: set[str] = set()
+
+        while not self._stop_event.is_set():
+            current = self._poll_usb_drives()
+
+            inserted = current - known_serials
+            removed  = known_serials - current
+
+            for serial in inserted:
+                self._handle_device(serial)
+
+            for serial in removed:
+                log.info(f"USB removed (polling): {serial}")
+                self._on_remove_serial(serial)
+
+            known_serials = current
+            self._stop_event.wait(timeout=3)
+
+    def _poll_usb_drives(self) -> set[str]:
+        """Return set of currently connected USB storage serial numbers."""
+        serials = set()
+        try:
+            import wmi
+            c = wmi.WMI()
+            for disk in c.Win32_DiskDrive():
+                if "USB" in (disk.InterfaceType or "").upper():
+                    serial = _extract_serial(disk.PNPDeviceID or "")
+                    if serial != "UNKNOWN":
+                        serials.add(serial)
+        except Exception:
+            pass
+        return serials
+
+    # ── Event handlers ────────────────────────────────────────────────────────
+
+    def _on_insert(self, disk):
+        if "USB" not in (disk.InterfaceType or "").upper():
+            return
+        serial = _extract_serial(disk.PNPDeviceID or "")
+        log.info(f"USB inserted: {serial} ({disk.Caption or 'unknown'})")
+        self._handle_device(serial, disk_caption=disk.Caption)
+
+    def _on_remove(self, disk):
+        serial = _extract_serial(disk.PNPDeviceID or "")
+        self._on_remove_serial(serial)
+
+    def _on_remove_serial(self, serial: str):
+        log.info(f"USB removed: {serial}")
+
+        if serial in self._blocked_serials:
+            self._blocked_serials.discard(serial)
+            # Re-enable USBSTOR only if no other blocked devices remain
+            if not self._blocked_serials:
+                _set_usbstor(_REG_START_ENABLE)
+                log.info("USBSTOR re-enabled (no blocked devices remaining).")
+
+        send_alert(
+            alert_type="USB",
+            severity="info",
+            file_path="",
+            details={"serial": serial, "action": "removed"},
+        )
+
+    def _handle_device(self, serial: str, disk_caption: str = ""):
+        """Decide allow/block and take action."""
+        if _is_allowed(serial):
+            log.info(f"USB allowed: {serial}")
+            send_alert(
+                alert_type="USB",
+                severity="info",
+                file_path="",
+                details={
+                    "serial":  serial,
+                    "caption": disk_caption,
+                    "action":  "allowed",
+                },
+            )
+            return
+
+        # Unauthorized device
+        log.warning(f"UNAUTHORIZED USB: {serial} — blocking.")
+
+        if _should_block():
+            _set_usbstor(_REG_START_DISABLE)
+            self._blocked_serials.add(serial)
+
+            # Attempt eject
+            drive_letter = _get_drive_letter(serial)
+            if drive_letter:
+                time.sleep(1)   # brief pause to let OS finish mounting
+                _eject_device(drive_letter)
+
+        send_alert(
+            alert_type="USB",
+            severity="high",
+            file_path="",
+            details={
+                "serial":  serial,
+                "caption": disk_caption,
+                "action":  "blocked" if _should_block() else "detected",
+            },
+        )
+
+
+if __name__ == "__main__":
+    monitor = USBMonitor()
+    monitor.start()
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        monitor.stop()

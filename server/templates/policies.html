@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block title %}Policy Management{% endblock %}
+{% block page_header %}<i class="fas fa-file-alt mr-2"></i>Policy Management{% endblock %}
+{% block content %}
+
+<!-- Global policy card -->
+<div class="card card-primary card-outline mb-4">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fas fa-globe mr-2"></i>Global policy</h3>
+    <div class="card-tools">
+      <span class="text-muted small mr-3">
+        {% if global_updated %}Last updated: {{ global_updated }}{% else %}Never edited{% endif %}
+      </span>
+      <a href="{{ url_for('dashboard.policy_global') }}" class="btn btn-sm btn-primary">
+        <i class="fas fa-edit mr-1"></i>Edit global policy
+      </a>
+    </div>
+  </div>
+  <div class="card-body">
+    <p class="mb-0 text-muted">
+      Applies to <b>all agents</b>. Defines global FIM paths, default scan interval,
+      USB blocking behaviour, and default PII scan rules.
+      Per-agent overrides are merged on top of this.
+    </p>
+  </div>
+</div>
+
+<!-- Per-agent policies -->
+<div class="card">
+  <div class="card-header border-0">
+    <h3 class="card-title"><i class="fas fa-desktop mr-2"></i>Per-agent custom policies</h3>
+    <div class="card-tools">
+      <span class="text-muted small">
+        {{ agents | selectattr('has_custom_policy') | list | length }} of {{ agents | length }} agents have custom overrides
+      </span>
+    </div>
+  </div>
+  <div class="card-body p-0 table-responsive">
+    <table class="table table-hover mb-0">
+      <thead class="thead-light">
+        <tr>
+          <th>Agent</th>
+          <th>OS</th>
+          <th>Status</th>
+          <th>Custom policy</th>
+          <th>Last modified</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for a in agents %}
+      {% set c = a.client %}
+      <tr>
+        <td>
+          <b>{{ c.hostname }}</b>
+          <div class="text-monospace text-muted" style="font-size:11px">{{ c.id[:16] }}…</div>
+        </td>
+        <td class="small">{{ c.os_type }}</td>
+        <td>
+          {% if c.is_online %}
+            <span class="badge badge-success">Online</span>
+          {% else %}
+            <span class="badge badge-secondary">Offline</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if a.has_custom_policy %}
+            <span class="badge badge-primary">
+              <i class="fas fa-check mr-1"></i>Custom overrides set
+            </span>
+          {% else %}
+            <span class="badge badge-light text-muted border">
+              <i class="fas fa-minus mr-1"></i>Inherits global
+            </span>
+          {% endif %}
+        </td>
+        <td class="small text-muted text-nowrap">
+          {{ a.policy_updated_at or '—' }}
+        </td>
+        <td>
+          <div class="btn-group btn-group-sm">
+            <a href="{{ url_for('dashboard.policy_client', client_id=c.id) }}"
+               class="btn btn-outline-primary">
+              <i class="fas fa-edit mr-1"></i>
+              {% if a.has_custom_policy %}Edit{% else %}Create{% endif %} overrides
+            </a>
+            <a href="{{ url_for('dashboard.policy_preview', client_id=c.id) }}"
+               class="btn btn-outline-secondary" title="Preview merged policy">
+              <i class="fas fa-eye"></i>
+            </a>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="6" class="text-center text-muted p-4">
+          No agents registered yet. Agents appear here after their first connection.
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Legend -->
+<div class="card mt-3">
+  <div class="card-header border-0">
+    <h3 class="card-title"><i class="fas fa-info-circle mr-2"></i>How policy merging works</h3>
+  </div>
+  <div class="card-body">
+    <div class="row">
+      <div class="col-md-4 text-center mb-3">
+        <div class="p-3 border rounded">
+          <i class="fas fa-globe fa-2x text-primary mb-2"></i>
+          <h6>Global policy</h6>
+          <small class="text-muted">FIM paths, scan rules, USB blocking, intervals — baseline for all agents</small>
+        </div>
+      </div>
+      <div class="col-md-1 d-flex align-items-center justify-content-center">
+        <i class="fas fa-plus fa-lg text-muted"></i>
+      </div>
+      <div class="col-md-4 text-center mb-3">
+        <div class="p-3 border rounded">
+          <i class="fas fa-desktop fa-2x text-info mb-2"></i>
+          <h6>Per-agent overrides</h6>
+          <small class="text-muted">Custom scan paths, extra FIM paths, different intervals for specific agents</small>
+        </div>
+      </div>
+      <div class="col-md-1 d-flex align-items-center justify-content-center">
+        <i class="fas fa-equals fa-lg text-muted"></i>
+      </div>
+      <div class="col-md-2 text-center mb-3">
+        <div class="p-3 border rounded bg-light">
+          <i class="fas fa-file-alt fa-2x text-success mb-2"></i>
+          <h6>Effective policy</h6>
+          <small class="text-muted">What the agent actually receives</small>
+        </div>
+      </div>
+    </div>
+    <p class="text-muted small mb-0 mt-2">
+      Lists (fim paths, scan rules, scan paths) are <b>merged</b> — both global and custom entries apply.
+      Scalar values (intervals, USB block flag) are <b>overridden</b> — custom wins over global.
+      USB allowlist is always merged from both global and per-agent entries in the database.
+    </p>
+  </div>
+</div>
+{% endblock %}

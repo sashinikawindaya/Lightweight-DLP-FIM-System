@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Audit Log{% endblock %}
+{% block page_header %}<i class="fas fa-history mr-2"></i>Audit Log{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="card-header border-0">
+    <h3 class="card-title">{{ total }} entries</h3>
+  </div>
+  <div class="card-body p-0 table-responsive">
+    <table class="table table-sm table-hover mb-0">
+      <thead class="thead-light">
+        <tr><th>Time</th><th>User</th><th>Action</th><th>Target</th><th>IP</th></tr>
+      </thead>
+      <tbody>
+      {% for l in logs %}
+      <tr>
+        <td class="small text-nowrap">{{ l.timestamp[:16] if l.timestamp else '—' }}</td>
+        <td class="text-monospace small">{{ l.user_id[:8] }}…</td>
+        <td><code>{{ l.action }}</code></td>
+        <td class="small">{{ l.target_type or '' }} {{ l.target_id[:12] if l.target_id else '' }}</td>
+        <td class="small text-muted">{{ l.ip_address or '—' }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="text-center text-muted p-4">No audit entries.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if pages > 1 %}
+  <div class="card-footer">
+    <nav><ul class="pagination pagination-sm mb-0">
+      {% for p in range(1, pages+1) %}
+      <li class="page-item {% if p == page %}active{% endif %}">
+        <a class="page-link" href="?page={{ p }}">{{ p }}</a>
+      </li>
+      {% endfor %}
+    </ul></nav>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

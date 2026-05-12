@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Effective Policy — {{ client.hostname }}{% endblock %}
+{% block page_header %}
+  <i class="fas fa-eye mr-2"></i>Effective policy: {{ client.hostname }}
+{% endblock %}
+{% block content %}
+<div class="alert alert-info">
+  This is the <b>merged policy</b> the agent will receive on its next sync —
+  global defaults combined with any per-agent overrides and the live USB allowlist.
+  It is read-only here.
+</div>
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">Merged policy JSON</h3>
+    <div class="card-tools">
+      <a href="{{ url_for('dashboard.policy_client', client_id=client.id) }}"
+         class="btn btn-sm btn-outline-primary">
+        <i class="fas fa-edit mr-1"></i>Edit overrides
+      </a>
+      <a href="{{ url_for('dashboard.policies') }}"
+         class="btn btn-sm btn-outline-secondary ml-1">
+        <i class="fas fa-arrow-left mr-1"></i>Back
+      </a>
+    </div>
+  </div>
+  <div class="card-body p-0">
+    <pre class="policy-editor p-3 mb-0" style="min-height:400px; font-size:13px; border-radius:0">{{ policy_json }}</pre>
+  </div>
+</div>
+{% endblock %}
