@@ -1,5 +1,5 @@
 {
-  "client_id": "645e12a7-5e51-49da-b36d-446953e9e6fc",
+  "client_id": "69720a58-5924-4094-926a-6a8216d47155",
   "fim_global_paths": [
     "C:\\Windows\\System32\\drivers\\etc\\hosts",
     "C:\\Windows\\System32\\config\\SAM",
@@ -9,7 +9,10 @@
   ],
   "fim_interval_seconds": 300,
   "scan_interval_seconds": 3600,
-  "scan_paths": [],
+  "scan_paths": [
+    "D:\\Final Project\\DLP Research Project\\Lightweight-DLP-FIM-System\\test_data",
+    "D:\\Final Project\\DLP Research Project\\Lightweight-DLP-FIM-System\\test_data"
+  ],
   "scan_rules": [
     {
       "category": "PII",
@@ -86,7 +89,10 @@
   ],
   "sync_interval_seconds": 120,
   "usb": {
-    "allowed_serials": [],
+    "allowed_serials": [
+      "234653165xas6x4a",
+      "3102811047162438463"
+    ],
     "block_unauthorized": true
   }
 }

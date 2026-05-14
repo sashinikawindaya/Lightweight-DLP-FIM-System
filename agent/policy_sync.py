@@ -34,8 +34,8 @@ _CLIENT_FILE = os.path.join(_BASE, "config", "client.json")
 _POLICY_FILE = os.path.join(_BASE, "config", "policy.json")
 
 DEFAULT_SYNC_INTERVAL = 120   # seconds
-DEFAULT_SERVER_URL    = "http://144.91.108.73:55555"
-#DEFAULT_SERVER_URL    = "http://127.0.0.1:5000"
+# DEFAULT_SERVER_URL    = "http://144.91.108.73:55555"
+DEFAULT_SERVER_URL    = "http://127.0.0.1:5000"
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
