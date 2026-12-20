@@ -1,117 +1,119 @@
-"""
-client_register.py — Agent registration module for the SMB DLP agent.
-
-Responsibilities:
-  - Generate and persist a unique client UUID on first run
-  - Collect device posture (hostname, OS, IP, version)
-  - POST registration to /api/register on first boot
-  - Re-register on every startup to update IP/OS info on the server
-  - Load server URL from config/policy.json (or fallback default)
-
-Usage:
-    from client_register import ensure_registered, get_client_id
-    ensure_registered()        # call once at agent startup
-    cid = get_client_id()      # get the persistent UUID anywhere
-"""
-
-import json
 import os
-import platform
-import socket
+import json
 import uuid
-from datetime import datetime, timezone
-
+import socket
+import platform
 import psutil
 import requests
+import agent_auth
+from agent_auth import client_headers, enrollment_headers, get_client_key, server_url, tls_verify
+from datetime import datetime, timezone, timedelta
 
-from logger import get_logger
+# ======================
+# CONFIG
+# ======================
+DEFAULT_DATA = {
+    "client_id": "",
+    "last_update": "",
+    "version": "1.1",
+    "registered": False
+}
 
-log = get_logger(__name__)
+# ======================
+# CLIENT ID MANAGEMENT
+# ======================
+def _read_config():
+    if not os.path.exists(agent_auth.CLIENT_FILE):
+        os.makedirs(os.path.dirname(agent_auth.CLIENT_FILE), exist_ok=True)
+        _write_config(dict(DEFAULT_DATA))
+    with open(agent_auth.CLIENT_FILE, "r") as f:
+        return json.load(f)
 
-# ── Paths ─────────────────────────────────────────────────────────────────────
+def _write_config(data):
+    # Write to a temp file and swap it in, so a crash mid-write can't corrupt client.json
+    tmp = agent_auth.CLIENT_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=4)
+    os.replace(tmp, agent_auth.CLIENT_FILE)
 
-_BASE        = os.path.dirname(__file__)
-_CLIENT_FILE = os.path.join(_BASE, "config", "client.json")
-_POLICY_FILE = os.path.join(_BASE, "config", "policy.json")
-_AGENT_CONFIG = os.path.join(_BASE, "config", "agent_config.json")
+def load_or_create_client_id():
+    """Return (client_id, is_new). A new ID is saved right away so it never changes."""
+    data = _read_config()
 
-AGENT_VERSION = "1.1"
+    # If client_id already set, return it
+    if data.get("client_id"):
+        return data["client_id"], False
 
+    # Otherwise generate new client_id
+    new_id = str(uuid.uuid4())
+    data["client_id"] = new_id
+    data["registered"] = False
+    IST = timezone(timedelta(hours=5, minutes=30))
+    data["last_update"] = datetime.now(IST).isoformat(timespec="seconds")
 
-# ══════════════════════════════════════════════════════════════════════════════
-# CLIENT ID — persistent UUID stored in config/client.json
-# ══════════════════════════════════════════════════════════════════════════════
+    # Write back but preserve version and other fields
+    _write_config(data)
 
-def get_client_id() -> str:
-    """
-    Return the persistent client UUID.
-    Creates a new one if config/client.json doesn't exist yet.
-    """
-    os.makedirs(os.path.dirname(_CLIENT_FILE), exist_ok=True)
+    return new_id, True
 
-    if os.path.exists(_CLIENT_FILE):
-        try:
-            with open(_CLIENT_FILE) as f:
-                data = json.load(f)
-            cid = data.get("client_id", "")
-            if cid:
-                return cid
-        except (json.JSONDecodeError, OSError):
-            pass
+def is_registered():
+    # Registered = the server confirmed it AND we hold this machine's own key.
+    data = _read_config()
+    return bool(data.get("registered")) and bool(data.get("client_key"))
 
-    # Generate new UUID and persist
-    cid = str(uuid.uuid4())
-    _save_client_file(cid)
-    log.info(f"New client UUID generated: {cid}")
-    return cid
+def mark_registered(client_key=None):
+    data = _read_config()
+    data["registered"] = True
+    if client_key:
+        data["client_key"] = client_key
+    _write_config(data)
 
+def forget_client_key():
+    # The server no longer accepts our key (e.g. an admin reset this client): drop it so we re-enroll.
+    data = _read_config()
+    data.pop("client_key", None)
+    data["registered"] = False
+    _write_config(data)
 
-def _save_client_file(client_id: str):
-    data = {
-        "client_id":    client_id,
-        "last_updated": datetime.now(timezone.utc).isoformat(),
-        "version":      AGENT_VERSION,
-    }
-    os.makedirs(os.path.dirname(_CLIENT_FILE), exist_ok=True)
-    with open(_CLIENT_FILE, "w") as f:
-        json.dump(data, f, indent=2)
+# ======================
+# CLIENT VERSION MANAGEMENT
+# ======================
+def get_client_version():
+    return _read_config().get("version") or DEFAULT_DATA["version"]
 
-
-# ══════════════════════════════════════════════════════════════════════════════
-# SYSTEM INFO
-# ══════════════════════════════════════════════════════════════════════════════
-
-def get_hostname() -> str:
+# ======================
+# SYSTEM INFO COLLECTORS
+# ======================
+def get_hostname():
     return platform.node() or socket.gethostname()
 
+def get_os():
+    return platform.system()
 
-def get_os() -> str:
-    return platform.system()  # "Windows" | "Linux" | "Darwin"
-
-
-def get_os_version() -> str:
+def get_os_version():
+    # Windows: build more precise string
     if platform.system() == "Windows":
         try:
             import winreg
             key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"
             with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
-                product, _      = winreg.QueryValueEx(k, "ProductName")
-                display_ver, _  = winreg.QueryValueEx(k, "DisplayVersion")
-                build, _        = winreg.QueryValueEx(k, "CurrentBuild")
+                product, _ = winreg.QueryValueEx(k, "ProductName")
+                display_ver, _ = winreg.QueryValueEx(k, "DisplayVersion")
+                build, _ = winreg.QueryValueEx(k, "CurrentBuild")
                 try:
                     ubr, _ = winreg.QueryValueEx(k, "UBR")
                 except FileNotFoundError:
                     ubr = None
-            if display_ver:
-                return f"{product} {display_ver} ({build}.{ubr})" if ubr else f"{product} {display_ver} ({build})"
-            return f"{product} ({build}.{ubr})" if ubr else f"{product} ({build})"
+            if product and build:
+                if display_ver:
+                    return f"{product} {display_ver} ({build}.{ubr})" if ubr else f"{product} {display_ver} ({build})"
+                return f"{product} ({build}.{ubr})" if ubr else f"{product} ({build})"
         except Exception:
             pass
+    # Fallback (cross-platform)
     return f"{platform.system()} {platform.release()} ({platform.version()})"
 
-
-def get_ip() -> str | None:
-    """Return the first non-loopback IPv4 address on an active interface."""
+def get_ip():
     try:
         stats = psutil.net_if_stats()
         addrs = psutil.net_if_addrs()
@@ -121,7 +123,7 @@ def get_ip() -> str | None:
             for addr in ifaddrs:
                 if getattr(addr, "family", None) == socket.AF_INET:
                     ip = addr.address
-                    if ip and not ip.startswith(("127.", "169.254.", "0.0.0.0")):
+                    if ip and not ip.startswith(("127.", "0.0.0.0")):
                         return ip
     except Exception:
         pass
@@ -130,70 +132,111 @@ def get_ip() -> str | None:
     except Exception:
         return None
 
-
-# ══════════════════════════════════════════════════════════════════════════════
-# SERVER URL
-# ══════════════════════════════════════════════════════════════════════════════
-
-def _get_server_url() -> str:
-    try:
-        with open(_AGENT_CONFIG) as f:
-            return json.load(f).get("server_url", "http://127.0.0.1:5000")
-    except Exception:
-        return "http://127.0.0.1:5000"
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# REGISTRATION
-# ══════════════════════════════════════════════════════════════════════════════
-
-def _post_register(client_id: str, server_url: str) -> bool:
-    """POST registration payload to /api/register."""
+# ======================
+# API CALLS
+# ======================
+def register_client(client_id, hostname, os_name, os_version, ip, version):
     payload = {
         "client_id": client_id,
-        "hostname":  get_hostname(),
-        "os":        get_os(),
-        "osVersion": get_os_version(),
-        "ip":        get_ip(),
-        "version":   AGENT_VERSION,
+        "hostname": hostname,
+        "os": os_name,
+        "osVersion": os_version,
+        "ip": ip,
+        "version": version
     }
+    """
+    Update our details with our own key if we have one, otherwise enroll with the
+    enrollment key and save the key the server issues. Returns True on success.
+    """
+    url = f"{server_url()}/client-register"
+
+    def post(headers):
+        return requests.post(url, json=payload, headers=headers, verify=tls_verify(), timeout=10)
+
+    def error_code(resp):
+        try:
+            return (resp.json() or {}).get("error")
+        except ValueError:
+            return None
+
     try:
-        resp = requests.post(
-            f"{server_url}/api/register",
-            json=payload,
-            headers={"Content-Type": "application/json"},
-            timeout=10,
-        )
-        if resp.status_code in (200, 201):
-            data = resp.json()
-            log.info(f"Registration successful: {data.get('status')} (id={client_id[:8]}…)")
+        if get_client_key():
+            resp = post(client_headers())
+            if resp.status_code == 200:
+                print("[+] Client details updated on the server.")
+                return True
+            if error_code(resp) == "client_revoked":
+                print("[!] This machine has been revoked by an administrator; it can't report alerts.")
+                return False
+            if error_code(resp) != "invalid_client_key":
+                print(f"[!] Registration failed ({resp.status_code}): {resp.text}")
+                return False
+            # The server doesn't accept our key any more (an admin reset us): enroll again.
+            print("[!] Server rejected this machine's key -> enrolling again.")
+            forget_client_key()
+
+        resp = post(enrollment_headers())
+        if resp.status_code == 201:
+            body = resp.json() or {}
+            client_key = body.get("client_key")
+            if not client_key:
+                print("[!] Server did not issue a client key; registration incomplete.")
+                return False
+            mark_registered(client_key)
+            # Never print the key itself: this output may end up in log files.
+            print(f"[+] Enrolled with the server as {body.get('client', {}).get('client_id')}; key saved.")
             return True
-        log.error(f"Registration failed: {resp.status_code} {resp.text[:120]}")
-        return False
-    except requests.exceptions.ConnectionError:
-        log.warning("Cannot reach server for registration — will retry on next startup.")
-        return False
+        if error_code(resp) == "already_enrolled":
+            print("[!] The server already has a key for this client ID. Ask an administrator to run "
+                  f"'manage_clients.py reset {client_id}', then try again.")
+        elif error_code(resp) == "client_revoked":
+            print("[!] This machine has been revoked by an administrator; it can't report alerts.")
+        else:
+            print(f"[!] Registration failed ({resp.status_code}): {resp.text}")
     except Exception as e:
-        log.error(f"Registration error: {e}")
-        return False
+        print(f"[!] Error connecting to server: {e}")
+    return False
 
-
-def ensure_registered() -> str:
+def ensure_registered(force=False, verbose=False):
     """
-    Called once at agent startup.
-    Always re-registers to keep server-side IP/OS info current.
-    Returns the client_id.
+    Register this machine unless the server already confirmed it.
+    `force=True` contacts the server even if client.json says it is registered
+    (used when the server rejects this machine's key).
+    Returns (client_id, registered_ok).
     """
-    client_id  = get_client_id()
-    server_url = _get_server_url()
+    client_id, _ = load_or_create_client_id()
+    if is_registered() and not force:
+        if verbose:
+            print("[=] Already registered with the server -> nothing to do.")
+        return client_id, True
 
-    log.info(f"Registering with server {server_url} (id={client_id[:8]}…)")
-    log.info(f"Hostname: {get_hostname()} | OS: {get_os_version()} | IP: {get_ip()}")
+    hostname = get_hostname()
+    os_name = get_os()
+    os_version = get_os_version()
+    ip = get_ip()
+    version = get_client_version()
 
-    _post_register(client_id, server_url)
-    return client_id
+    if verbose:
+        print(f"Client ID   : {client_id}")
+        print(f"Hostname    : {hostname}")
+        print(f"OS          : {os_name}")
+        print(f"OS Version  : {os_version}")
+        print(f"IP Address  : {ip}")
+        print(f"Client Version  : {version}")
+        print("[+] Registering with server...")
 
+    # register_client records success (and the key) only once the server has confirmed it;
+    # otherwise the next run retries.
+    ok = register_client(client_id, hostname, os_name, os_version, ip, version)
+    if not ok:
+        print("[!] Not registered yet; will try again on the next run or alert.")
+    return client_id, ok
+
+# ======================
+# MAIN LOGIC
+# ======================
+def main():
+    ensure_registered(verbose=True)
 
 if __name__ == "__main__":
-    cid = ensure_registered()
-    print(f"\nClient ID: {cid}")
+    main()
